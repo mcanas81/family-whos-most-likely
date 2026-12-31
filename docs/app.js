@@ -6,6 +6,7 @@ import {
   GameError,
   generateRoomCode,
 } from './game-engine.js';
+import { HOST_CONFIG } from './host-config.js';
 
 const PEER_PREFIX = 'famgame-wl-';
 const SESSION_KEY = 'family_game_p2p_session_v1';
@@ -40,6 +41,12 @@ const I18N = {
     avatarLabel: 'Elige un avatar (opcional)',
     entryRoundsLabel: 'Número de rondas',
     entryLangLabel: 'Idioma de las preguntas',
+    hostPasscodeLabel: 'Código de anfitrión',
+    hostPasscodePlaceholder: 'Introduce el código para crear sala',
+    errHostPasscodeRequired: 'Introduce el código de anfitrión para crear una partida.',
+    errHostPasscodeInvalid: 'Código de anfitrión incorrecto.',
+    errCryptoUnavailable: 'No se pudo verificar el código en este navegador.',
+    creatorPrefix: 'Creado por ',
     roundsOption: (n) => (n === 0 ? '∞ Sin límite' : `${n}`),
     roundsSummary: (n) => (n === 0 ? 'Modo sin límite' : `${n} rondas`),
     joinBtn: 'Entrar al juego',
@@ -135,6 +142,12 @@ const I18N = {
     avatarLabel: 'Pick an avatar (optional)',
     entryRoundsLabel: 'Number of rounds',
     entryLangLabel: 'Questions language',
+    hostPasscodeLabel: 'Host passcode',
+    hostPasscodePlaceholder: 'Enter passcode to create a room',
+    errHostPasscodeRequired: 'Please enter the host passcode to create a game.',
+    errHostPasscodeInvalid: 'Incorrect host passcode.',
+    errCryptoUnavailable: 'Passcode verification is unavailable in this browser.',
+    creatorPrefix: 'Created by ',
     roundsOption: (n) => (n === 0 ? '∞ Endless' : `${n}`),
     roundsSummary: (n) => (n === 0 ? 'Endless mode' : `${n} rounds`),
     joinBtn: 'Join Game',
@@ -237,6 +250,10 @@ const els = {
   avatarLabel: document.getElementById('avatar-label'),
   emojiPicker: document.getElementById('emoji-picker'),
   entryHostOptions: document.getElementById('entry-host-options'),
+  hostPasscodeGroup: document.getElementById('host-passcode-group'),
+  hostPasscodeLabel: document.getElementById('host-passcode-label'),
+  hostPasscodeInput: document.getElementById('host-passcode-input'),
+  creatorCredit: document.getElementById('creator-credit'),
   entryRoundsLabel: document.getElementById('entry-rounds-label'),
   entryRoundsPicker: document.getElementById('entry-rounds-picker'),
   entryLangLabel: document.getElementById('entry-lang-label'),
@@ -441,6 +458,9 @@ function renderEntry() {
 
   els.roomCodeGroup.classList.toggle('hidden', entryMode !== 'join');
   els.entryHostOptions.classList.toggle('hidden', entryMode !== 'host');
+  els.hostPasscodeGroup.classList.toggle('hidden', !HOST_CONFIG.enabled);
+  els.hostPasscodeLabel.textContent = t.hostPasscodeLabel;
+  els.hostPasscodeInput.placeholder = t.hostPasscodePlaceholder;
   els.roomCodeLabel.textContent = t.roomCodeLabel;
   els.nameLabel.textContent = t.nameLabel;
   els.nameInput.placeholder = t.namePlaceholder;
@@ -451,6 +471,9 @@ function renderEntry() {
   els.entryLangEn.classList.toggle('active', preferredLanguage === 'en');
   els.entrySubmitBtn.textContent = entryMode === 'host' ? t.hostBtn : t.joinBtn;
   els.p2pNote.textContent = t.p2pNote;
+  const creatorStrong = document.createElement('strong');
+  creatorStrong.textContent = 'Manuel Cañas';
+  els.creatorCredit.replaceChildren(t.creatorPrefix, creatorStrong);
 
   renderRoundPicker(els.entryRoundsPicker, preferredRounds, t, (count) => {
     preferredRounds = count;
@@ -1431,7 +1454,39 @@ function handleVote(targetId) {
   }
 }
 
-function handleEntrySubmit(event) {
+function timingSafeHexEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function verifyHostPasscode(entered) {
+  if (!HOST_CONFIG.enabled) return { ok: true };
+  const t = getStrings(preferredLanguage);
+  const trimmed = String(entered || '').trim();
+  if (!trimmed) {
+    return { ok: false, message: t.errHostPasscodeRequired };
+  }
+  if (!globalThis.crypto?.subtle) {
+    return { ok: false, message: t.errCryptoUnavailable };
+  }
+  const encoded = new TextEncoder().encode(`${HOST_CONFIG.salt}:${trimmed}`);
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', encoded);
+  const computedHex = [...new Uint8Array(digest)]
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  if (!timingSafeHexEqual(computedHex, HOST_CONFIG.hash)) {
+    return { ok: false, message: t.errHostPasscodeInvalid };
+  }
+  return { ok: true };
+}
+
+async function handleEntrySubmit(event) {
   event.preventDefault();
   const t = getStrings(preferredLanguage);
   const name = els.nameInput.value.trim();
@@ -1443,6 +1498,14 @@ function handleEntrySubmit(event) {
 
   if (entryMode === 'host') {
     els.entrySubmitBtn.disabled = true;
+    const check = await verifyHostPasscode(els.hostPasscodeInput.value);
+    if (!check.ok) {
+      els.entrySubmitBtn.disabled = false;
+      showToast(check.message);
+      els.hostPasscodeInput.focus();
+      return;
+    }
+    els.hostPasscodeInput.value = '';
     startHostingRoom(name, selectedEmoji, preferredLanguage, preferredRounds);
     return;
   }

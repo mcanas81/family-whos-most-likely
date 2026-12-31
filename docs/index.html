@@ -82,6 +82,18 @@
             </div>
 
             <div id="entry-host-options" class="entry-host-options hidden">
+              <div id="host-passcode-group" class="hidden">
+                <label for="host-passcode-input" class="field-label" id="host-passcode-label">
+                  Código de anfitrión
+                </label>
+                <input
+                  id="host-passcode-input"
+                  type="password"
+                  autocomplete="off"
+                  placeholder="Introduce el código para crear sala"
+                />
+              </div>
+
               <div>
                 <span class="field-label" id="entry-rounds-label">Número de rondas</span>
                 <div id="entry-rounds-picker" class="round-pills" role="radiogroup" aria-label="Number of rounds"></div>
@@ -104,6 +116,24 @@
           <p class="muted-note center" id="p2p-note">
             Consejo: al crear la sala, mantén esta pantalla abierta para que todos sigan conectados.
           </p>
+
+          <div class="creator-footer">
+            <a
+              href="https://github.com/mcanas81"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="creator-badge"
+            >
+              <img
+                src="./assets/avatar.png"
+                alt="Manuel Cañas"
+                class="creator-avatar"
+                width="32"
+                height="32"
+              />
+              <span id="creator-credit">Creado por <strong>Manuel Cañas</strong></span>
+            </a>
+          </div>
         </section>
 
         <!-- LOBBY VIEW -->
