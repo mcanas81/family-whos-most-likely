@@ -1,4 +1,4 @@
-import { buildDeck, QUESTION_PACKS } from './questions.js';
+import { buildDeck, normalizeQuestion, QUESTION_PACKS } from './questions.js';
 
 const AVATAR_COLORS = [
   '#f97316',
@@ -21,6 +21,8 @@ export const MAX_PLAYERS = 24;
 export const MAX_NAME_LENGTH = 24;
 export const MAX_QUESTION_LENGTH = 160;
 export const MAX_CUSTOM_QUESTIONS = 50;
+export const ALLOWED_ROUND_OPTIONS = [0, 5, 10, 15, 20];
+export const DEFAULT_MAX_ROUNDS = 10;
 
 export class GameError extends Error {
   /**
@@ -34,10 +36,6 @@ export class GameError extends Error {
   }
 }
 
-/**
- * Generates a cryptographically random URL-safe opaque token using Web Crypto.
- * @returns {string}
- */
 function generateToken() {
   const bytes = new Uint8Array(24);
   globalThis.crypto.getRandomValues(bytes);
@@ -48,10 +46,6 @@ function generateToken() {
   return out;
 }
 
-/**
- * Generates a UUID using Web Crypto (with fallback for older mobile browsers over HTTP).
- * @returns {string}
- */
 function generateId() {
   if (typeof globalThis.crypto.randomUUID === 'function') {
     return globalThis.crypto.randomUUID();
@@ -64,12 +58,6 @@ function generateId() {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-/**
- * Constant-time string comparison for opaque session tokens.
- * @param {unknown} a
- * @param {unknown} b
- * @returns {boolean}
- */
 function safeEqual(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) {
     return false;
@@ -81,12 +69,6 @@ function safeEqual(a, b) {
   return diff === 0;
 }
 
-/**
- * Normalizes user-supplied text by collapsing whitespace and stripping control chars.
- * @param {unknown} raw
- * @param {number} maxLength
- * @returns {string}
- */
 export function sanitizeText(raw, maxLength) {
   if (typeof raw !== 'string') return '';
   return raw
@@ -96,10 +78,6 @@ export function sanitizeText(raw, maxLength) {
     .slice(0, maxLength);
 }
 
-/**
- * Generates a friendly 4-character room code (no ambiguous O/0/I/1).
- * @returns {string}
- */
 export function generateRoomCode() {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const bytes = new Uint8Array(4);
@@ -112,41 +90,47 @@ export function generateRoomCode() {
 }
 
 /**
- * Pure browser-native game state machine (runs on the Host's phone/device).
+ * Pure browser-native game state machine with round limits and final awards ladder.
  */
 export class GameEngine {
   /**
-   * @param {{ rng?: () => number }} [options]
+   * @param {{ rng?: () => number, now?: () => number }} [options]
    */
   constructor(options = {}) {
     this.rng = options.rng ?? Math.random;
-    /** @type {'lobby' | 'voting' | 'results'} */
+    this.now = options.now ?? (() => Date.now());
+    /** @type {'lobby' | 'voting' | 'results' | 'final'} */
     this.phase = 'lobby';
     /** @type {'en' | 'es'} */
-    this.language = 'en';
+    this.language = 'es';
     this.showVoters = true;
+    /** 0 = endless, otherwise number of rounds before Final Ladder Board */
+    this.maxRounds = DEFAULT_MAX_ROUNDS;
     /** @type {string[]} */
     this.customQuestions = [];
-    /** @type {string[]} */
+    /** @type {Array<{ text: string, tag: 'angel' | 'funny' | 'chaos' | 'classic' }>} */
     this.deck = [];
     this.deckCursor = 0;
     this.roundNumber = 0;
     /** @type {string | null} */
     this.currentQuestion = null;
+    /** @type {'angel' | 'funny' | 'chaos' | 'classic'} */
+    this.currentQuestionTag = 'classic';
+    /** @type {number | null} */
+    this.roundStartedAt = null;
     /** @type {string | null} */
     this.hostId = null;
     this.players = new Map();
     this.votes = new Map();
+    /** @type {Map<string, number>} voterId -> first-vote elapsed ms */
+    this.voteTimes = new Map();
+    /** @type {Array<{ round: number, question: string, tag: string, winners: string[], votes: Array<[string, string]>, voteTimes: Array<[string, number]> }>} */
+    this.completedRounds = [];
     this.history = [];
     this.colorIndex = 0;
     this.emojiIndex = 0;
   }
 
-  /**
-   * Joins a new player and issues an opaque token.
-   * @param {unknown} rawName
-   * @param {unknown} [rawEmoji]
-   */
   joinPlayer(rawName, rawEmoji) {
     const name = sanitizeText(rawName, MAX_NAME_LENGTH);
     if (!name) {
@@ -180,7 +164,7 @@ export class GameEngine {
       color,
       emoji: chosenEmoji,
       connected: true,
-      joinedAt: Date.now(),
+      joinedAt: this.now(),
     };
 
     this.players.set(id, player);
@@ -243,6 +227,13 @@ export class GameEngine {
       }
       this.showVoters = settings.showVoters;
     }
+    if (settings.maxRounds !== undefined) {
+      const value = Number(settings.maxRounds);
+      if (!Number.isInteger(value) || value < 0 || value > 50) {
+        throw new GameError('Rounds must be between 0 (endless) and 50.');
+      }
+      this.maxRounds = value;
+    }
   }
 
   addCustomQuestion(token, rawQuestion) {
@@ -256,7 +247,7 @@ export class GameEngine {
     }
     this.customQuestions.push(question);
     if (this.deck.length > 0) {
-      this.deck.splice(this.deckCursor, 0, question);
+      this.deck.splice(this.deckCursor, 0, normalizeQuestion(question));
     }
   }
 
@@ -266,7 +257,9 @@ export class GameEngine {
       throw new GameError('Invalid question index.');
     }
     const [removed] = this.customQuestions.splice(index, 1);
-    const deckIdx = this.deck.indexOf(removed, this.deckCursor);
+    const deckIdx = this.deck.findIndex(
+      (item, i) => i >= this.deckCursor && item.text === removed,
+    );
     if (deckIdx !== -1) {
       this.deck.splice(deckIdx, 1);
     }
@@ -283,9 +276,11 @@ export class GameEngine {
 
     this.players.delete(targetId);
     this.votes.delete(targetId);
+    this.voteTimes.delete(targetId);
     for (const [voterId, votedForId] of this.votes.entries()) {
       if (votedForId === targetId) {
         this.votes.delete(voterId);
+        this.voteTimes.delete(voterId);
       }
     }
 
@@ -299,6 +294,7 @@ export class GameEngine {
       this.phase = 'lobby';
       this.currentQuestion = null;
       this.votes.clear();
+      this.voteTimes.clear();
     }
   }
 
@@ -317,11 +313,29 @@ export class GameEngine {
     if (this.players.size < 2) {
       throw new GameError('At least 2 players are needed to start the game.');
     }
+
+    // Starting fresh from lobby or final screen resets match stats.
+    if (this.phase === 'lobby' || this.phase === 'final') {
+      this.roundNumber = 0;
+      this.completedRounds = [];
+      this.history = [];
+    }
+
     const override = sanitizeText(optionalCustomQuestion, MAX_QUESTION_LENGTH);
-    this.currentQuestion = override || this.drawQuestion();
+    if (override) {
+      this.currentQuestion = override;
+      this.currentQuestionTag = 'classic';
+    } else {
+      const drawn = this.drawQuestion();
+      this.currentQuestion = drawn.text;
+      this.currentQuestionTag = drawn.tag;
+    }
+
     this.phase = 'voting';
     this.roundNumber += 1;
+    this.roundStartedAt = this.now();
     this.votes.clear();
+    this.voteTimes.clear();
   }
 
   castVote(token, targetId) {
@@ -333,6 +347,10 @@ export class GameEngine {
       throw new GameError('Selected player is not in the game.', 400);
     }
     this.votes.set(voter.id, targetId);
+    // Keep the first decision time so changing votes does not distort speed stats.
+    if (!this.voteTimes.has(voter.id) && this.roundStartedAt !== null) {
+      this.voteTimes.set(voter.id, Math.max(0, this.now() - this.roundStartedAt));
+    }
     return { allVoted: this.haveAllActivePlayersVoted() };
   }
 
@@ -353,6 +371,14 @@ export class GameEngine {
     this.phase = 'results';
     const tally = this.computeResults();
     if (this.currentQuestion) {
+      this.completedRounds.push({
+        round: this.roundNumber,
+        question: this.currentQuestion,
+        tag: this.currentQuestionTag,
+        winners: [...tally.winners],
+        votes: [...this.votes.entries()],
+        voteTimes: [...this.voteTimes.entries()],
+      });
       this.history.unshift({
         round: this.roundNumber,
         question: this.currentQuestion,
@@ -364,18 +390,34 @@ export class GameEngine {
     }
   }
 
+  finishGame(token) {
+    this.requireHost(token);
+    if (this.phase === 'voting') {
+      this.revealResults(null);
+    }
+    this.phase = 'final';
+  }
+
   returnToLobby(token) {
     this.requireHost(token);
     this.phase = 'lobby';
     this.currentQuestion = null;
     this.votes.clear();
+    this.voteTimes.clear();
+    this.roundNumber = 0;
+    this.completedRounds = [];
+    this.history = [];
   }
 
   resetGameState() {
     this.phase = 'lobby';
     this.currentQuestion = null;
+    this.currentQuestionTag = 'classic';
+    this.roundStartedAt = null;
     this.roundNumber = 0;
     this.votes.clear();
+    this.voteTimes.clear();
+    this.completedRounds = [];
     this.deck = [];
     this.deckCursor = 0;
     this.history = [];
@@ -425,6 +467,132 @@ export class GameEngine {
     };
   }
 
+  /**
+   * Computes final match leaderboard and authentic category-based family awards.
+   */
+  computeFinalSummary() {
+    const statsMap = new Map();
+    for (const p of this.players.values()) {
+      statsMap.set(p.id, {
+        playerId: p.id,
+        name: p.name,
+        color: p.color,
+        emoji: p.emoji,
+        totalVotesReceived: 0,
+        roundsWon: 0,
+        angelVotes: 0,
+        funnyVotes: 0,
+        chaosVotes: 0,
+        selfVotes: 0,
+        consensusHits: 0,
+        votesCast: 0,
+        totalVoteTimeMs: 0,
+        timedVotesCount: 0,
+        avgVoteSeconds: null,
+        wonQuestions: [],
+      });
+    }
+
+    for (const round of this.completedRounds) {
+      const winnerSet = new Set(round.winners);
+      for (const winnerId of round.winners) {
+        const ws = statsMap.get(winnerId);
+        if (ws) {
+          ws.roundsWon += 1;
+          ws.wonQuestions.push(round.question);
+        }
+      }
+
+      for (const [voterId, targetId] of round.votes) {
+        const target = statsMap.get(targetId);
+        if (target) {
+          target.totalVotesReceived += 1;
+          if (round.tag === 'angel') target.angelVotes += 1;
+          else if (round.tag === 'funny') target.funnyVotes += 1;
+          else if (round.tag === 'chaos') target.chaosVotes += 1;
+        }
+
+        const voter = statsMap.get(voterId);
+        if (voter) {
+          voter.votesCast += 1;
+          if (voterId === targetId) voter.selfVotes += 1;
+          if (winnerSet.has(targetId)) voter.consensusHits += 1;
+        }
+      }
+
+      for (const [voterId, elapsedMs] of round.voteTimes) {
+        const voter = statsMap.get(voterId);
+        if (voter && typeof elapsedMs === 'number' && Number.isFinite(elapsedMs)) {
+          voter.totalVoteTimeMs += elapsedMs;
+          voter.timedVotesCount += 1;
+        }
+      }
+    }
+
+    const entries = [...statsMap.values()].map((s) => ({
+      ...s,
+      avgVoteSeconds:
+        s.timedVotesCount > 0
+          ? Math.round((s.totalVoteTimeMs / s.timedVotesCount / 1000) * 10) / 10
+          : null,
+      wonQuestions: s.wonQuestions.slice(0, 4),
+    }));
+
+    const leaderboard = [...entries].sort(
+      (a, b) =>
+        b.totalVotesReceived - a.totalVotesReceived ||
+        b.roundsWon - a.roundsWon ||
+        a.name.localeCompare(b.name),
+    );
+
+    const pickMax = (key) => {
+      const max = Math.max(0, ...entries.map((e) => e[key]));
+      if (max <= 0) return null;
+      return {
+        value: max,
+        winners: entries.filter((e) => e[key] === max).map((e) => ({
+          playerId: e.playerId,
+          name: e.name,
+          emoji: e.emoji,
+          color: e.color,
+        })),
+      };
+    };
+
+    const pickMin = (key) => {
+      const valid = entries.filter((e) => typeof e[key] === 'number' && Number.isFinite(e[key]));
+      if (valid.length === 0) return null;
+      const min = Math.min(...valid.map((e) => e[key]));
+      return {
+        value: min,
+        winners: valid.filter((e) => e[key] === min).map((e) => ({
+          playerId: e.playerId,
+          name: e.name,
+          emoji: e.emoji,
+          color: e.color,
+        })),
+      };
+    };
+
+    const hasAnyVotes = entries.some((e) => e.totalVotesReceived > 0);
+    const leastBlamed = hasAnyVotes ? pickMin('totalVotesReceived') : null;
+
+    return {
+      roundsPlayed: this.completedRounds.length,
+      leaderboard,
+      awards: {
+        mostVoted: pickMax('totalVotesReceived'),
+        fastestVoter: pickMin('avgVoteSeconds'),
+        bestPerson: pickMax('angelVotes'),
+        funniest: pickMax('funnyVotes'),
+        badBoy: pickMax('chaosVotes'),
+        selfConfessed: pickMax('selfVotes'),
+        sharpestMind: pickMax('consensusHits'),
+        leastBlamed,
+      },
+    };
+  }
+
   getSnapshot(viewerId = null, extra = {}) {
     const players = [...this.players.values()].map((p) => ({
       id: p.id,
@@ -436,16 +604,23 @@ export class GameEngine {
       hasVoted: this.phase === 'voting' ? this.votes.has(p.id) : false,
     }));
 
-    const viewerVote = viewerId && this.phase !== 'lobby'
+    const viewerVote = viewerId && (this.phase === 'voting' || this.phase === 'results')
       ? (this.votes.get(viewerId) ?? null)
       : null;
+
+    const isFinalRound =
+      this.maxRounds > 0 && this.roundNumber >= this.maxRounds;
 
     return {
       phase: this.phase,
       language: this.language,
       showVoters: this.showVoters,
+      maxRounds: this.maxRounds,
+      isFinalRound,
       roundNumber: this.roundNumber,
+      roundsPlayed: this.completedRounds.length,
       currentQuestion: this.currentQuestion,
+      currentQuestionTag: this.currentQuestionTag,
       hostId: this.hostId,
       totalPlayers: this.players.size,
       connectedPlayers: players.filter((p) => p.connected).length,
@@ -458,6 +633,7 @@ export class GameEngine {
       myId: viewerId,
       myVote: viewerVote,
       results: this.phase === 'results' ? this.computeResults() : null,
+      finalSummary: this.phase === 'final' ? this.computeFinalSummary() : null,
       history: this.history.slice(0, 5),
     };
   }

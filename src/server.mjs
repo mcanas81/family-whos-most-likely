@@ -333,6 +333,14 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (method === 'POST' && pathname === '/api/finish') {
+      cancelAutoReveal();
+      engine.finishGame(extractToken(req));
+      broadcastState();
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
     if (method === 'POST' && pathname === '/api/lobby') {
       cancelAutoReveal();
       engine.returnToLobby(extractToken(req));
