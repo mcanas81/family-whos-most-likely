@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Who Is Most Likely To? — Family Game</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <canvas id="confetti-canvas" class="confetti-canvas" aria-hidden="true"></canvas>
+
+    <div class="app-shell">
+      <header class="top-bar">
+        <div class="brand">
+          <span class="brand-badge" aria-hidden="true">🎉</span>
+          <div>
+            <h1 class="brand-title">Who Is It?</h1>
+            <p class="brand-subtitle" id="status-subtitle">Connecting…</p>
+          </div>
+        </div>
+        <div class="top-actions">
+          <span id="player-pill" class="player-pill hidden"></span>
+          <button id="leave-btn" type="button" class="btn btn-ghost btn-sm hidden">Leave</button>
+        </div>
+      </header>
+
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+      <main>
+        <!-- JOIN VIEW -->
+        <section id="view-join" class="card view hidden">
+          <div class="hero-copy">
+            <h2 id="join-heading">Join the family game</h2>
+            <p id="join-subheading">
+              Pick a name and jump right in. When each question appears, tap whoever fits best!
+            </p>
+          </div>
+
+          <form id="join-form" class="join-form" novalidate>
+            <label for="name-input" class="field-label" id="name-label">Your name</label>
+            <input
+              id="name-input"
+              name="name"
+              type="text"
+              maxlength="24"
+              autocomplete="nickname"
+              placeholder="e.g. Mom, Uncle Leo, Manuel"
+              required
+            />
+
+            <span class="field-label" id="avatar-label">Pick an avatar (optional)</span>
+            <div id="emoji-picker" class="emoji-picker" role="radiogroup" aria-label="Choose an avatar"></div>
+
+            <button type="submit" class="btn btn-primary btn-lg" id="join-btn">
+              Join Game
+            </button>
+          </form>
+
+          <p id="join-waiting-info" class="muted-note hidden"></p>
+        </section>
+
+        <!-- LOBBY VIEW -->
+        <section id="view-lobby" class="card view hidden">
+          <div class="section-head">
+            <div>
+              <h2 id="lobby-heading">Lobby</h2>
+              <p class="muted-text" id="lobby-count">Waiting for family members…</p>
+            </div>
+            <span id="host-badge" class="badge badge-gold hidden">👑 Host</span>
+          </div>
+
+          <div id="lan-share" class="share-box hidden">
+            <span class="share-label" id="share-label">Family Wi-Fi link:</span>
+            <div class="share-row">
+              <code id="lan-url" class="share-url"></code>
+              <button id="copy-url-btn" type="button" class="btn btn-secondary btn-sm">Copy</button>
+            </div>
+          </div>
+
+          <ul id="lobby-players" class="player-grid" aria-live="polite"></ul>
+
+          <!-- Host settings -->
+          <div id="host-panel" class="host-panel hidden">
+            <div class="settings-row">
+              <div class="setting-group">
+                <span class="field-label" id="lang-label">Questions language</span>
+                <div class="segmented">
+                  <button type="button" id="lang-en" class="seg-btn">English</button>
+                  <button type="button" id="lang-es" class="seg-btn">Español</button>
+                </div>
+              </div>
+
+              <div class="setting-group">
+                <span class="field-label" id="votes-visibility-label">Results display</span>
+                <button type="button" id="toggle-voters-btn" class="btn btn-secondary btn-sm">
+                  Show who voted
+                </button>
+              </div>
+            </div>
+
+            <details class="custom-q-details">
+              <summary id="custom-q-summary">Add custom family questions</summary>
+              <form id="custom-q-form" class="custom-q-form" novalidate>
+                <input
+                  id="custom-q-input"
+                  type="text"
+                  maxlength="160"
+                  placeholder="Who always steals the last slice?"
+                />
+                <button type="submit" class="btn btn-secondary btn-sm" id="add-q-btn">Add</button>
+              </form>
+              <ul id="custom-q-list" class="custom-q-list"></ul>
+            </details>
+
+            <button id="start-btn" type="button" class="btn btn-primary btn-lg">
+              Start Game
+            </button>
+            <p id="start-hint" class="muted-note center"></p>
+          </div>
+
+          <div id="guest-wait-panel" class="guest-wait hidden">
+            <p id="guest-wait-text">Waiting for the host to start the game…</p>
+          </div>
+        </section>
+
+        <!-- VOTING VIEW -->
+        <section id="view-voting" class="card view hidden">
+          <div class="round-meta">
+            <span id="round-pill" class="badge">Round 1</span>
+            <span id="vote-progress-pill" class="badge badge-teal">0 / 0 voted</span>
+          </div>
+
+          <h2 id="question-text" class="question-text"></h2>
+
+          <p id="vote-instruction" class="muted-text center">
+            Tap the player who fits this best!
+          </p>
+
+          <div id="vote-grid" class="vote-grid" role="group" aria-label="Players"></div>
+
+          <div id="voter-status-strip" class="status-strip" aria-live="polite"></div>
+
+          <div id="voting-host-controls" class="host-controls hidden">
+            <button id="reveal-btn" type="button" class="btn btn-secondary">
+              Reveal Results Now
+            </button>
+            <button id="voting-lobby-btn" type="button" class="btn btn-ghost btn-sm">
+              Back to Lobby
+            </button>
+          </div>
+        </section>
+
+        <!-- RESULTS VIEW -->
+        <section id="view-results" class="card view hidden">
+          <div class="round-meta">
+            <span id="results-round-pill" class="badge">Round 1 Results</span>
+            <span id="results-total-pill" class="badge badge-gold"></span>
+          </div>
+
+          <h2 id="results-question" class="question-text results-q"></h2>
+
+          <div id="winner-banner" class="winner-banner hidden"></div>
+
+          <ul id="results-list" class="results-list" aria-live="polite"></ul>
+
+          <div id="results-host-controls" class="host-controls hidden">
+            <button id="next-btn" type="button" class="btn btn-primary btn-lg">
+              Next Question
+            </button>
+            <button id="results-lobby-btn" type="button" class="btn btn-ghost btn-sm">
+              Back to Lobby
+            </button>
+          </div>
+
+          <p id="results-guest-wait" class="muted-note center hidden">
+            Waiting for the host to draw the next question…
+          </p>
+        </section>
+      </main>
+    </div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
