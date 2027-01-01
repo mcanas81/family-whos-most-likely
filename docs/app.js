@@ -282,6 +282,7 @@ const els = {
   customQSummary: document.getElementById('custom-q-summary'),
   customQForm: document.getElementById('custom-q-form'),
   customQInput: document.getElementById('custom-q-input'),
+  customQTag: document.getElementById('custom-q-tag'),
   addQBtn: document.getElementById('add-q-btn'),
   customQList: document.getElementById('custom-q-list'),
   startBtn: document.getElementById('start-btn'),
@@ -597,7 +598,7 @@ function renderLobby(state, t, isHost) {
       const item = document.createElement('li');
       item.className = 'custom-q-item';
       const span = document.createElement('span');
-      span.textContent = question;
+      span.textContent = typeof question === 'string' ? question : `${question.text} [${question.tag}]`;
       const removeBtn = document.createElement('button');
       removeBtn.type = 'button';
       removeBtn.className = 'kick-btn';
@@ -1230,10 +1231,10 @@ function hostRemovePlayer(targetId) {
   }
 }
 
-function hostAddQuestion(question) {
+function hostAddQuestion(question, tag) {
   if (!hostEngine) return;
   try {
-    hostEngine.addCustomQuestion(myToken, question);
+    hostEngine.addCustomQuestion(myToken, question, tag);
     els.customQInput.value = '';
     hostBroadcast();
   } catch (err) {
@@ -1587,7 +1588,7 @@ els.toggleVotersBtn.addEventListener('click', () => {
 els.customQForm.addEventListener('submit', (e) => {
   e.preventDefault();
   const q = els.customQInput.value.trim();
-  if (q) hostAddQuestion(q);
+  if (q) hostAddQuestion(q, els.customQTag?.value);
 });
 els.startBtn.addEventListener('click', hostStartRound);
 els.revealBtn.addEventListener('click', hostReveal);

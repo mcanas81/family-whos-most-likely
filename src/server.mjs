@@ -290,7 +290,7 @@ const server = http.createServer(async (req, res) => {
 
     if (method === 'POST' && pathname === '/api/questions') {
       const body = await readJsonBody(req);
-      engine.addCustomQuestion(extractToken(req), body.question);
+      engine.addCustomQuestion(extractToken(req), body.question, body.tag);
       broadcastState();
       sendJson(res, 201, { ok: true });
       return;
@@ -307,7 +307,7 @@ const server = http.createServer(async (req, res) => {
     if (method === 'POST' && pathname === '/api/start') {
       const body = await readJsonBody(req);
       cancelAutoReveal();
-      engine.startNextRound(extractToken(req), body.customQuestion);
+      engine.startNextRound(extractToken(req), body.customQuestion, body.customTag);
       broadcastState();
       sendJson(res, 200, { ok: true });
       return;

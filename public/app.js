@@ -200,6 +200,7 @@ const els = {
   customQSummary: document.getElementById('custom-q-summary'),
   customQForm: document.getElementById('custom-q-form'),
   customQInput: document.getElementById('custom-q-input'),
+  customQTag: document.getElementById('custom-q-tag'),
   addQBtn: document.getElementById('add-q-btn'),
   customQList: document.getElementById('custom-q-list'),
   startBtn: document.getElementById('start-btn'),
@@ -510,7 +511,7 @@ function renderLobby(state, t, isHost) {
       const item = document.createElement('li');
       item.className = 'custom-q-item';
       const span = document.createElement('span');
-      span.textContent = question;
+      span.textContent = typeof question === 'string' ? question : `${question.text} [${question.tag}]`;
       const removeBtn = document.createElement('button');
       removeBtn.type = 'button';
       removeBtn.className = 'kick-btn';
@@ -878,7 +879,7 @@ async function handleAddQuestion(event) {
   const question = els.customQInput.value.trim();
   if (!question) return;
   try {
-    await apiRequest('/api/questions', { method: 'POST', body: { question } });
+    await apiRequest('/api/questions', { method: 'POST', body: { question, tag: els.customQTag?.value } });
     els.customQInput.value = '';
   } catch (err) { showToast(err.message); }
 }

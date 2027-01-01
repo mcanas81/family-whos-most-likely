@@ -21,6 +21,9 @@ export const AVATAR_EMOJIS = [
   '🚀', '🎸', '🍕', '🌮', '👑', '⚡',
 ];
 
+export const GAME_VERSION = '1.1';
+export const ENGINE_VERSION = GAME_VERSION;
+export const ALLOWED_QUESTION_TAGS = ['angel', 'funny', 'chaos', 'classic'];
 export const MAX_PLAYERS = 24;
 export const MAX_NAME_LENGTH = 24;
 export const MAX_QUESTION_LENGTH = 160;
@@ -93,6 +96,17 @@ export function generateRoomCode() {
   return code;
 }
 
+function normalizeCustomTag(rawTag) {
+  return typeof rawTag === 'string' && ALLOWED_QUESTION_TAGS.includes(rawTag) ? rawTag : 'classic';
+}
+function formatCustomQuestion(item) {
+  if (item && typeof item === 'object' && typeof item.text === 'string') {
+    const base = normalizeQuestion(item.text);
+    return { text: base.text, tag: normalizeCustomTag(item.tag ?? base.tag) };
+  }
+  return normalizeQuestion(item);
+}
+
 /**
  * Pure browser-native game state machine with round limits and final awards ladder.
  */
@@ -110,8 +124,9 @@ export class GameEngine {
     this.showVoters = true;
     /** 0 = endless, otherwise number of rounds before Final Ladder Board */
     this.maxRounds = DEFAULT_MAX_ROUNDS;
-    /** @type {string[]} */
+    /** @type {Array<{text:string,tag:string}>} */
     this.customQuestions = [];
+    this.queuedCustomQuestions = [];
     /** @type {Array<{ text: string, tag: 'angel' | 'funny' | 'chaos' | 'classic' }>} */
     this.deck = [];
     this.deckCursor = 0;
@@ -237,38 +252,37 @@ export class GameEngine {
         throw new GameError('Rounds must be between 0 (endless) and 50.');
       }
       this.maxRounds = value;
+      if (this.phase === 'voting' || this.phase === 'results') this.syncQueuedCustomQuestions();
     }
   }
 
-  addCustomQuestion(token, rawQuestion) {
+  syncQueuedCustomQuestions() {
+    const played = new Set(this.completedRounds.map((r) => r.question));
+    const pending = this.customQuestions.filter((q) => !played.has(q.text) && q.text !== this.currentQuestion);
+    if (this.maxRounds <= 0) { this.queuedCustomQuestions = pending.map(formatCustomQuestion); return; }
+    const roundsLeft = Math.max(0, this.maxRounds - this.roundNumber);
+    this.queuedCustomQuestions = pending.slice(-roundsLeft).map(formatCustomQuestion);
+  }
+  prepareCustomQueueForGame() {
+    const limit = this.maxRounds > 0 ? Math.min(this.customQuestions.length, this.maxRounds) : this.customQuestions.length;
+    this.queuedCustomQuestions = this.customQuestions.slice(-limit).map(formatCustomQuestion);
+  }
+  addCustomQuestion(token, rawQuestion, rawTag = 'classic') {
     this.requireHost(token);
-    if (this.customQuestions.length >= MAX_CUSTOM_QUESTIONS) {
-      throw new GameError(`Maximum of ${MAX_CUSTOM_QUESTIONS} custom questions reached.`);
-    }
+    if (this.customQuestions.length >= MAX_CUSTOM_QUESTIONS) throw new GameError(`Maximum of ${MAX_CUSTOM_QUESTIONS} custom questions reached.`);
     const question = sanitizeText(rawQuestion, MAX_QUESTION_LENGTH);
-    if (question.length < 5) {
-      throw new GameError('Question must be at least 5 characters long.');
-    }
-    this.customQuestions.push(question);
-    if (this.deck.length > 0) {
-      this.deck.splice(this.deckCursor, 0, normalizeQuestion(question));
-    }
+    if (question.length < 5) throw new GameError('Question must be at least 5 characters long.');
+    this.customQuestions.push({ text: question, tag: normalizeCustomTag(rawTag) });
+    if (this.phase === 'voting' || this.phase === 'results') this.syncQueuedCustomQuestions();
   }
-
   removeCustomQuestion(token, index) {
     this.requireHost(token);
-    if (!Number.isInteger(index) || index < 0 || index >= this.customQuestions.length) {
-      throw new GameError('Invalid question index.');
-    }
+    if (!Number.isInteger(index) || index < 0 || index >= this.customQuestions.length) throw new GameError('Invalid question index.');
     const [removed] = this.customQuestions.splice(index, 1);
-    const deckIdx = this.deck.findIndex(
-      (item, i) => i >= this.deckCursor && item.text === removed,
-    );
-    if (deckIdx !== -1) {
-      this.deck.splice(deckIdx, 1);
-    }
+    this.queuedCustomQuestions = this.queuedCustomQuestions.filter((q) => q.text !== removed.text);
+    const deckIdx = this.deck.findIndex((item, i) => i >= this.deckCursor && item.text === removed.text);
+    if (deckIdx !== -1) this.deck.splice(deckIdx, 1);
   }
-
   removePlayer(token, targetId) {
     const requester = this.requirePlayer(token);
     if (requester.id !== targetId && requester.id !== this.hostId) {
@@ -302,9 +316,13 @@ export class GameEngine {
     }
   }
 
-  drawQuestion() {
+  drawQuestion(upcomingRoundNumber) {
+    if (this.queuedCustomQuestions.length > 0 &&
+        (this.maxRounds <= 0 || upcomingRoundNumber > this.maxRounds - this.queuedCustomQuestions.length)) {
+      return this.queuedCustomQuestions.shift();
+    }
     if (this.deck.length === 0 || this.deckCursor >= this.deck.length) {
-      this.deck = buildDeck(this.language, this.customQuestions, this.rng);
+      this.deck = buildDeck(this.language, [], this.rng);
       this.deckCursor = 0;
     }
     const question = this.deck[this.deckCursor];
@@ -312,7 +330,7 @@ export class GameEngine {
     return question;
   }
 
-  startNextRound(token, optionalCustomQuestion) {
+  startNextRound(token, optionalCustomQuestion, optionalCustomTag = 'classic') {
     this.requireHost(token);
     if (this.players.size < 2) {
       throw new GameError('At least 2 players are needed to start the game.');
@@ -323,14 +341,15 @@ export class GameEngine {
       this.roundNumber = 0;
       this.completedRounds = [];
       this.history = [];
+      this.prepareCustomQueueForGame();
     }
 
     const override = sanitizeText(optionalCustomQuestion, MAX_QUESTION_LENGTH);
     if (override) {
       this.currentQuestion = override;
-      this.currentQuestionTag = 'classic';
+      this.currentQuestionTag = normalizeCustomTag(optionalCustomTag);
     } else {
-      const drawn = this.drawQuestion();
+      const drawn = this.drawQuestion(this.roundNumber + 1);
       this.currentQuestion = drawn.text;
       this.currentQuestionTag = drawn.tag;
     }
@@ -411,6 +430,7 @@ export class GameEngine {
     this.roundNumber = 0;
     this.completedRounds = [];
     this.history = [];
+    this.queuedCustomQuestions = [];
   }
 
   resetGameState() {
@@ -425,6 +445,7 @@ export class GameEngine {
     this.deck = [];
     this.deckCursor = 0;
     this.history = [];
+    this.queuedCustomQuestions = [];
     this.hostId = null;
   }
 
@@ -616,6 +637,9 @@ export class GameEngine {
       this.maxRounds > 0 && this.roundNumber >= this.maxRounds;
 
     return {
+      gameVersion: GAME_VERSION,
+      engineVersion: ENGINE_VERSION,
+      availableQuestionTags: [...ALLOWED_QUESTION_TAGS],
       phase: this.phase,
       language: this.language,
       showVoters: this.showVoters,
@@ -632,7 +656,7 @@ export class GameEngine {
       autoRevealing: Boolean(extra.autoRevealing),
       availableEmojis: AVATAR_EMOJIS,
       deckSize: (QUESTION_PACKS[this.language]?.length ?? 0) + this.customQuestions.length,
-      customQuestions: [...this.customQuestions],
+      customQuestions: this.customQuestions.map((q) => ({ ...q })),
       players,
       myId: viewerId,
       myVote: viewerVote,

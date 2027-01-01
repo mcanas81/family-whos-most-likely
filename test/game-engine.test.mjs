@@ -176,3 +176,33 @@ test('custom questions are prioritized and language switching swaps decks', () =
   engine.removeCustomQuestion(p1.token, 0);
   assert.equal(engine.customQuestions.length, 0);
 });
+
+test('v1.1: custom questions keep tags and fill the final rounds', async () => {
+  const { GameEngine: BrowserEngine, GAME_VERSION } = await import('../docs/game-engine.js');
+  assert.equal(GAME_VERSION, '1.1');
+  for (const Engine of [GameEngine, BrowserEngine]) {
+    const engine = new Engine({ rng: () => 0 });
+    const host = engine.joinPlayer('Manuel');
+    const guest = engine.joinPlayer('Clara');
+    engine.updateSettings(host.token, { maxRounds: 5 });
+    engine.addCustomQuestion(host.token, '¿Quién llega tarde?', 'chaos');
+    engine.addCustomQuestion(host.token, '¿Quién ayuda siempre?', 'angel');
+    engine.addCustomQuestion(host.token, '¿Quién se ríe más?', 'funny');
+    const seen = [];
+    for (let round = 0; round < 5; round += 1) {
+      engine.startNextRound(host.token);
+      seen.push([engine.currentQuestion, engine.currentQuestionTag]);
+      engine.castVote(host.token, guest.playerId);
+      engine.castVote(guest.token, host.playerId);
+      engine.revealResults(host.token);
+    }
+    assert.deepEqual(seen.slice(2), [
+      ['¿Quién llega tarde?', 'chaos'],
+      ['¿Quién ayuda siempre?', 'angel'],
+      ['¿Quién se ríe más?', 'funny'],
+    ]);
+    const snap = engine.getSnapshot(host.playerId);
+    assert.equal(snap.gameVersion, '1.1');
+    assert.deepEqual(snap.customQuestions[0], { text: '¿Quién llega tarde?', tag: 'chaos' });
+  }
+});

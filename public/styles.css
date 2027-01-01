@@ -855,3 +855,6 @@ input[type="text"]:focus {
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+.version-badge{display:inline-block;margin:.15rem 0;padding:.15rem .55rem;border-radius:999px;background:#f59e0b;color:#111827;font-weight:800;font-size:.85rem;letter-spacing:.02em}
+.custom-q-form select{padding:.55rem;border-radius:.6rem}

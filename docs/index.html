@@ -19,6 +19,7 @@
           <span class="brand-badge" aria-hidden="true">🎉</span>
           <div>
             <h1 class="brand-title" id="brand-title">¿Quién es más probable?</h1>
+            <p class="version-badge">Versión 1.1</p>
             <p class="brand-subtitle" id="status-subtitle">Juego familiar gratis • Sin servidor</p>
           </div>
         </div>
@@ -202,6 +203,12 @@
                   maxlength="160"
                   placeholder="¿Quién se come siempre el último trozo?"
                 />
+                <select id="custom-q-tag" aria-label="Tipo de pregunta">
+                  <option value="classic">Clásica</option>
+                  <option value="angel">😇 Buena</option>
+                  <option value="funny">😂 Divertida</option>
+                  <option value="chaos">😈 Caos</option>
+                </select>
                 <button type="submit" class="btn btn-secondary btn-sm" id="add-q-btn">Añadir</button>
               </form>
               <ul id="custom-q-list" class="custom-q-list"></ul>
