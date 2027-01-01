@@ -77,6 +77,8 @@ export class GameEngine {
     /** @type {string[]} */
     this.customQuestions = [];
     /** @type {Array<{ text: string, tag: 'angel' | 'funny' | 'chaos' | 'classic' }>} */
+    this.queuedCustomQuestions = [];
+    /** @type {Array<{ text: string, tag: 'angel' | 'funny' | 'chaos' | 'classic' }>} */
     this.deck = [];
     this.deckCursor = 0;
     this.roundNumber = 0;
@@ -199,7 +201,29 @@ export class GameEngine {
         throw new GameError('Rounds must be between 0 (endless) and 50.');
       }
       this.maxRounds = value;
+      if (this.phase === 'voting' || this.phase === 'results') {
+        this.syncQueuedCustomQuestions();
+      }
     }
+  }
+
+  syncQueuedCustomQuestions() {
+    if (this.customQuestions.length === 0) {
+      this.queuedCustomQuestions = [];
+      return;
+    }
+    const maxAllowed = this.maxRounds > 0
+      ? Math.min(this.customQuestions.length, this.maxRounds)
+      : this.customQuestions.length;
+
+    const alreadyPlayedCount = this.completedRounds.filter((r) =>
+      this.customQuestions.includes(r.question),
+    ).length;
+
+    const remainingSlots = Math.max(0, maxAllowed - alreadyPlayedCount);
+    this.queuedCustomQuestions = this.customQuestions
+      .slice(-remainingSlots)
+      .map((q) => normalizeQuestion(q));
   }
 
   addCustomQuestion(token, rawQuestion) {
@@ -212,8 +236,9 @@ export class GameEngine {
       throw new GameError('Question must be at least 5 characters long.');
     }
     this.customQuestions.push(question);
-    if (this.deck.length > 0) {
-      this.deck.splice(this.deckCursor, 0, normalizeQuestion(question));
+
+    if (this.phase === 'voting' || this.phase === 'results') {
+      this.syncQueuedCustomQuestions();
     }
   }
 
@@ -223,6 +248,12 @@ export class GameEngine {
       throw new GameError('Invalid question index.');
     }
     const [removed] = this.customQuestions.splice(index, 1);
+
+    const queuedIdx = this.queuedCustomQuestions.findIndex((item) => item.text === removed);
+    if (queuedIdx !== -1) {
+      this.queuedCustomQuestions.splice(queuedIdx, 1);
+    }
+
     const deckIdx = this.deck.findIndex(
       (item, i) => i >= this.deckCursor && item.text === removed,
     );
@@ -264,9 +295,32 @@ export class GameEngine {
     }
   }
 
-  drawQuestion() {
+  prepareCustomQueueForGame() {
+    if (this.customQuestions.length === 0) {
+      this.queuedCustomQuestions = [];
+      return;
+    }
+    const limit = this.maxRounds > 0
+      ? Math.min(this.customQuestions.length, this.maxRounds)
+      : this.customQuestions.length;
+
+    this.queuedCustomQuestions = this.customQuestions
+      .slice(-limit)
+      .map((q) => normalizeQuestion(q));
+  }
+
+  drawQuestion(upcomingRoundNumber) {
+    const remainingCustom = this.queuedCustomQuestions.length;
+
+    if (remainingCustom > 0 && this.maxRounds > 0) {
+      const customStartRound = this.maxRounds - remainingCustom + 1;
+      if (upcomingRoundNumber >= customStartRound) {
+        return this.queuedCustomQuestions.shift();
+      }
+    }
+
     if (this.deck.length === 0 || this.deckCursor >= this.deck.length) {
-      this.deck = buildDeck(this.language, this.customQuestions, this.rng);
+      this.deck = buildDeck(this.language, [], this.rng);
       this.deckCursor = 0;
     }
     const question = this.deck[this.deckCursor];
@@ -284,20 +338,22 @@ export class GameEngine {
       this.roundNumber = 0;
       this.completedRounds = [];
       this.history = [];
+      this.prepareCustomQueueForGame();
     }
 
+    const nextRound = this.roundNumber + 1;
     const override = sanitizeText(optionalCustomQuestion, MAX_QUESTION_LENGTH);
     if (override) {
       this.currentQuestion = override;
       this.currentQuestionTag = 'classic';
     } else {
-      const drawn = this.drawQuestion();
+      const drawn = this.drawQuestion(nextRound);
       this.currentQuestion = drawn.text;
       this.currentQuestionTag = drawn.tag;
     }
 
     this.phase = 'voting';
-    this.roundNumber += 1;
+    this.roundNumber = nextRound;
     this.roundStartedAt = this.now();
     this.votes.clear();
     this.voteTimes.clear();
@@ -371,6 +427,7 @@ export class GameEngine {
     this.roundNumber = 0;
     this.completedRounds = [];
     this.history = [];
+    this.queuedCustomQuestions = [];
   }
 
   resetGameState() {
@@ -384,6 +441,7 @@ export class GameEngine {
     this.completedRounds = [];
     this.deck = [];
     this.deckCursor = 0;
+    this.queuedCustomQuestions = [];
     this.history = [];
     this.hostId = null;
   }
@@ -599,3 +657,6 @@ export class GameEngine {
     };
   }
 }
+```[cite: 1]
+
+Pruébalo en tu partida (por ejemplo 5 rondas y 3 preguntas añadidas) y dime si se comporta exactamente como esperabas[cite: 1].
