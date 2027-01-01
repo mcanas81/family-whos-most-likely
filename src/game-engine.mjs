@@ -653,6 +653,7 @@ export class GameEngine {
   getSnapshot(viewerId = null, extra = {}) {
     const players = [...this.players.values()].map((p) => ({
       id: p.id,
+      engineVersion: ENGINE_VERSION,
       name: p.name,
       color: p.color,
       emoji: p.emoji,
