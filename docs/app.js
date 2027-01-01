@@ -5,8 +5,8 @@ import {
   GameEngine,
   GameError,
   generateRoomCode,
-} from './game-engine.js';
-import { HOST_CONFIG } from './host-config.js';
+} from './game-engine.js?v=1.2';
+import { HOST_CONFIG } from './host-config.js?v=1.2';
 
 const PEER_PREFIX = 'famgame-wl-';
 const SESSION_KEY = 'family_game_p2p_session_v1';

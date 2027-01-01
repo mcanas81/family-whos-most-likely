@@ -177,9 +177,9 @@ test('custom questions are prioritized and language switching swaps decks', () =
   assert.equal(engine.customQuestions.length, 0);
 });
 
-test('v1.1: custom questions keep tags and fill the final rounds', async () => {
+test('v1.2: custom questions keep tags and fill the final rounds', async () => {
   const { GameEngine: BrowserEngine, GAME_VERSION } = await import('../docs/game-engine.js');
-  assert.equal(GAME_VERSION, '1.1');
+  assert.equal(GAME_VERSION, '1.2');
   for (const Engine of [GameEngine, BrowserEngine]) {
     const engine = new Engine({ rng: () => 0 });
     const host = engine.joinPlayer('Manuel');
@@ -202,7 +202,50 @@ test('v1.1: custom questions keep tags and fill the final rounds', async () => {
       ['¿Quién se ríe más?', 'funny'],
     ]);
     const snap = engine.getSnapshot(host.playerId);
-    assert.equal(snap.gameVersion, '1.1');
+    assert.equal(snap.gameVersion, '1.2');
     assert.deepEqual(snap.customQuestions[0], { text: '¿Quién llega tarde?', tag: 'chaos' });
   }
+});
+
+test('v1.2 regression: 5 custom questions in a 5-round game are the 5 played', async () => {
+  const { GameEngine: BrowserEngine } = await import('../docs/game-engine.js');
+  for (const Engine of [GameEngine, BrowserEngine]) {
+    const engine = new Engine({ rng: () => 0 });
+    const host = engine.joinPlayer('Manuel');
+    const guest = engine.joinPlayer('Clara');
+    engine.updateSettings(host.token, { maxRounds: 5 });
+    const custom = [
+      '¿Quién se come el último trozo?',
+      '¿Quién llega siempre tarde?',
+      '¿Quién se ríe en el peor momento?',
+      '¿Quién ayuda sin que se lo pidan?',
+      '¿Quién pierde siempre las llaves?',
+    ];
+    for (const q of custom) engine.addCustomQuestion(host.token, q, 'funny');
+    const seen = [];
+    for (let round = 0; round < 5; round += 1) {
+      engine.startNextRound(host.token);
+      seen.push(engine.getSnapshot(host.playerId).currentQuestion);
+      engine.castVote(host.token, guest.playerId);
+      engine.castVote(guest.token, host.playerId);
+      engine.revealResults(host.token);
+    }
+    assert.deepEqual(seen, custom);
+  }
+});
+
+test('v1.2: Pages assets are cache-busted with the game version', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { GAME_VERSION } = await import('../docs/game-engine.js');
+  const [index, app, engine] = await Promise.all([
+    readFile(new URL('../docs/index.html', import.meta.url), 'utf8'),
+    readFile(new URL('../docs/app.js', import.meta.url), 'utf8'),
+    readFile(new URL('../docs/game-engine.js', import.meta.url), 'utf8'),
+  ]);
+  // Without ?v=, browsers may run the previous release's JS modules
+  // (GitHub Pages serves them with max-age=600) under the new HTML.
+  assert.ok(index.includes(`./app.js?v=${GAME_VERSION}`));
+  assert.ok(app.includes(`./game-engine.js?v=${GAME_VERSION}`));
+  assert.ok(engine.includes(`./questions.js?v=${GAME_VERSION}`));
+  assert.ok(index.includes(`Versión ${GAME_VERSION}`));
 });

@@ -1,4 +1,4 @@
-import { buildDeck, normalizeQuestion, QUESTION_PACKS } from './questions.js';
+import { buildDeck, normalizeQuestion, QUESTION_PACKS } from './questions.js?v=1.2';
 
 const AVATAR_COLORS = [
   '#f97316',
@@ -21,7 +21,7 @@ export const AVATAR_EMOJIS = [
   '🚀', '🎸', '🍕', '🌮', '👑', '⚡',
 ];
 
-export const GAME_VERSION = '1.1';
+export const GAME_VERSION = '1.2';
 export const ENGINE_VERSION = GAME_VERSION;
 export const ALLOWED_QUESTION_TAGS = ['angel', 'funny', 'chaos', 'classic'];
 export const MAX_PLAYERS = 24;

@@ -22,7 +22,7 @@ const AVATAR_EMOJIS = [
   '🚀', '🎸', '🍕', '🌮', '👑', '⚡',
 ];
 
-export const GAME_VERSION = '1.1';
+export const GAME_VERSION = '1.2';
 export const ENGINE_VERSION = GAME_VERSION;
 export const ALLOWED_QUESTION_TAGS = ['angel', 'funny', 'chaos', 'classic'];
 export const MAX_PLAYERS = 24;

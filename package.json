@@ -1,6 +1,6 @@
 {
   "name": "family-whos-most-likely",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Zero-dependency real-time family party game: vote on who best fits each question.",
   "type": "module",
   "scripts": {
