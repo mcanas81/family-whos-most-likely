@@ -24,6 +24,7 @@ const AVATAR_EMOJIS = [
 
 // [2027-01-01] Tags permitidos para las preguntas personalizadas (los mismos que usa computeFinalSummary)
 export const ALLOWED_QUESTION_TAGS = ['angel', 'funny', 'chaos', 'classic'];
+export const ENGINE_VERSION = 'v2';
 
 export const MAX_PLAYERS = 24;
 export const MAX_NAME_LENGTH = 24;
