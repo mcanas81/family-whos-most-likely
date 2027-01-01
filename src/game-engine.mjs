@@ -22,6 +22,9 @@ const AVATAR_EMOJIS = [
   '🚀', '🎸', '🍕', '🌮', '👑', '⚡',
 ];
 
+// [2027-01-01] Tags permitidos para las preguntas personalizadas (los mismos que usa computeFinalSummary)
+export const ALLOWED_QUESTION_TAGS = ['angel', 'funny', 'chaos', 'classic'];
+
 export const MAX_PLAYERS = 24;
 export const MAX_NAME_LENGTH = 24;
 export const MAX_QUESTION_LENGTH = 160;
@@ -58,6 +61,25 @@ export function sanitizeText(raw, maxLength) {
     .slice(0, maxLength);
 }
 
+// [2027-01-01] Valida el tag recibido y usa 'classic' por defecto si no es válido
+function normalizeCustomTag(rawTag) {
+  return typeof rawTag === 'string' && ALLOWED_QUESTION_TAGS.includes(rawTag)
+    ? rawTag
+    : 'classic';
+}
+
+// [2027-01-01] Convierte una pregunta personalizada ({ text, tag } o string legado) en el formato del mazo
+function formatCustomQuestion(item) {
+  if (item && typeof item === 'object' && typeof item.text === 'string') {
+    const base = normalizeQuestion(item.text);
+    return {
+      text: base.text,
+      tag: normalizeCustomTag(item.tag ?? base.tag),
+    };
+  }
+  return normalizeQuestion(item);
+}
+
 /**
  * Pure Node.js game state machine with round limits and final awards ladder.
  */
@@ -74,8 +96,10 @@ export class GameEngine {
     this.language = 'es';
     this.showVoters = true;
     this.maxRounds = DEFAULT_MAX_ROUNDS;
-    /** @type {string[]} */
+    // [2027-01-01] Ahora guarda objetos { text, tag } para conservar el tag elegido por el host
+    /** @type {Array<{ text: string, tag: 'angel' | 'funny' | 'chaos' | 'classic' }>} */
     this.customQuestions = [];
+    // [2027-01-01] Cola separada con las preguntas personalizadas reservadas para el tramo final de la partida
     /** @type {Array<{ text: string, tag: 'angel' | 'funny' | 'chaos' | 'classic' }>} */
     this.queuedCustomQuestions = [];
     /** @type {Array<{ text: string, tag: 'angel' | 'funny' | 'chaos' | 'classic' }>} */
@@ -201,12 +225,14 @@ export class GameEngine {
         throw new GameError('Rounds must be between 0 (endless) and 50.');
       }
       this.maxRounds = value;
+      // [2027-01-01] Si cambia el número de rondas durante una partida activa, recalculamos cuántos huecos finales quedan
       if (this.phase === 'voting' || this.phase === 'results') {
         this.syncQueuedCustomQuestions();
       }
     }
   }
 
+  // [2027-01-01] Recalcula qué preguntas personalizadas siguen pendientes de salir al final según maxRounds y rondas ya jugadas
   syncQueuedCustomQuestions() {
     if (this.customQuestions.length === 0) {
       this.queuedCustomQuestions = [];
@@ -216,17 +242,19 @@ export class GameEngine {
       ? Math.min(this.customQuestions.length, this.maxRounds)
       : this.customQuestions.length;
 
+    const customTexts = new Set(this.customQuestions.map((q) => q.text));
     const alreadyPlayedCount = this.completedRounds.filter((r) =>
-      this.customQuestions.includes(r.question),
+      customTexts.has(r.question),
     ).length;
 
     const remainingSlots = Math.max(0, maxAllowed - alreadyPlayedCount);
     this.queuedCustomQuestions = this.customQuestions
       .slice(-remainingSlots)
-      .map((q) => normalizeQuestion(q));
+      .map((q) => formatCustomQuestion(q));
   }
 
-  addCustomQuestion(token, rawQuestion) {
+  // [2027-01-01] Añadido parámetro opcional rawTag ('angel' | 'funny' | 'chaos' | 'classic')
+  addCustomQuestion(token, rawQuestion, rawTag = 'classic') {
     this.requireHost(token);
     if (this.customQuestions.length >= MAX_CUSTOM_QUESTIONS) {
       throw new GameError(`Maximum of ${MAX_CUSTOM_QUESTIONS} custom questions reached.`);
@@ -235,8 +263,10 @@ export class GameEngine {
     if (question.length < 5) {
       throw new GameError('Question must be at least 5 characters long.');
     }
-    this.customQuestions.push(question);
+    const tag = normalizeCustomTag(rawTag);
+    this.customQuestions.push({ text: question, tag });
 
+    // [2027-01-01] Ya no se inserta en `this.deck` para no mezclarla ni adelantarla; si hay partida en curso, se sincroniza la cola final
     if (this.phase === 'voting' || this.phase === 'results') {
       this.syncQueuedCustomQuestions();
     }
@@ -249,13 +279,14 @@ export class GameEngine {
     }
     const [removed] = this.customQuestions.splice(index, 1);
 
-    const queuedIdx = this.queuedCustomQuestions.findIndex((item) => item.text === removed);
+    // [2027-01-01] Eliminamos también la pregunta borrada de la cola final pendiente si estaba ahí
+    const queuedIdx = this.queuedCustomQuestions.findIndex((item) => item.text === removed.text);
     if (queuedIdx !== -1) {
       this.queuedCustomQuestions.splice(queuedIdx, 1);
     }
 
     const deckIdx = this.deck.findIndex(
-      (item, i) => i >= this.deckCursor && item.text === removed,
+      (item, i) => i >= this.deckCursor && item.text === removed.text,
     );
     if (deckIdx !== -1) {
       this.deck.splice(deckIdx, 1);
@@ -295,6 +326,7 @@ export class GameEngine {
     }
   }
 
+  // [2027-01-01] Prepara la cola de preguntas personalizadas al arrancar partida, limitándola a maxRounds si hace falta
   prepareCustomQueueForGame() {
     if (this.customQuestions.length === 0) {
       this.queuedCustomQuestions = [];
@@ -306,9 +338,11 @@ export class GameEngine {
 
     this.queuedCustomQuestions = this.customQuestions
       .slice(-limit)
-      .map((q) => normalizeQuestion(q));
+      .map((q) => formatCustomQuestion(q));
   }
 
+  // [2027-01-01] Si estamos en el tramo final reservado a las personalizadas (p. ej. rondas 3, 4 y 5 de 5 teniendo 3), las saca de la cola;
+  // en las rondas anteriores, draftea preguntas normales desde un mazo sin personalizadas
   drawQuestion(upcomingRoundNumber) {
     const remainingCustom = this.queuedCustomQuestions.length;
 
@@ -328,7 +362,8 @@ export class GameEngine {
     return question;
   }
 
-  startNextRound(token, optionalCustomQuestion) {
+  // [2027-01-01] También permite pasar opcionalmente optionalCustomTag si se usa el override directo
+  startNextRound(token, optionalCustomQuestion, optionalCustomTag = 'classic') {
     this.requireHost(token);
     if (this.players.size < 2) {
       throw new GameError('At least 2 players are needed to start the game.');
@@ -345,7 +380,7 @@ export class GameEngine {
     const override = sanitizeText(optionalCustomQuestion, MAX_QUESTION_LENGTH);
     if (override) {
       this.currentQuestion = override;
-      this.currentQuestionTag = 'classic';
+      this.currentQuestionTag = normalizeCustomTag(optionalCustomTag);
     } else {
       const drawn = this.drawQuestion(nextRound);
       this.currentQuestion = drawn.text;
@@ -427,6 +462,7 @@ export class GameEngine {
     this.roundNumber = 0;
     this.completedRounds = [];
     this.history = [];
+    // [2027-01-01] Limpiamos la cola temporal al volver al lobby
     this.queuedCustomQuestions = [];
   }
 
@@ -441,6 +477,7 @@ export class GameEngine {
     this.completedRounds = [];
     this.deck = [];
     this.deckCursor = 0;
+    // [2027-01-01] Limpiamos la cola temporal al reiniciar el estado completo
     this.queuedCustomQuestions = [];
     this.history = [];
     this.hostId = null;
@@ -646,8 +683,11 @@ export class GameEngine {
       votesCount: this.votes.size,
       autoRevealing: Boolean(extra.autoRevealing),
       availableEmojis: AVATAR_EMOJIS,
+      // [2027-01-01] Exponemos los tags permitidos por si el frontend quiere pintar un selector
+      availableQuestionTags: ALLOWED_QUESTION_TAGS,
       deckSize: (QUESTION_PACKS[this.language]?.length ?? 0) + this.customQuestions.length,
-      customQuestions: [...this.customQuestions],
+      // [2027-01-01] Devuelve objetos { text, tag } con una copia defensiva
+      customQuestions: this.customQuestions.map((q) => ({ ...q })),
       players,
       myId: viewerId,
       myVote: viewerVote,
@@ -658,5 +698,3 @@ export class GameEngine {
   }
 }
 ```[cite: 1]
-
-Pruébalo en tu partida (por ejemplo 5 rondas y 3 preguntas añadidas) y dime si se comporta exactamente como esperabas[cite: 1].
