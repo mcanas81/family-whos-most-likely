@@ -1,11 +1,4 @@
-import crypto from 'node:crypto';
-import { buildDeck, normalizeQuestion, QUESTION_PACKS } from './questions.mjs';
-
-// [2027-01-01] Marca de versión para confirmar en la web que se está ejecutando la nueva versión
-export const ENGINE_VERSION = 'v2';
-
-// [2027-01-01] Tags permitidos para preguntas personalizadas (alineados con computeFinalSummary)
-export const ALLOWED_QUESTION_TAGS = ['angel', 'funny', 'chaos', 'classic'];
+import { buildDeck, normalizeQuestion, QUESTION_PACKS } from './questions.js';
 
 const AVATAR_COLORS = [
   '#f97316',
@@ -20,7 +13,7 @@ const AVATAR_COLORS = [
   '#a855f7',
 ];
 
-const AVATAR_EMOJIS = [
+export const AVATAR_EMOJIS = [
   '🎉', '🦊', '🐼', '🦁', '🐙', '🦉',
   '🦄', '🐸', '🐯', '🦩', '🐢', '🐝',
   '🐶', '🐱', '🐨', '🐻', '🐵', '🐧',
@@ -47,12 +40,37 @@ export class GameError extends Error {
   }
 }
 
+function generateToken() {
+  const bytes = new Uint8Array(24);
+  globalThis.crypto.getRandomValues(bytes);
+  let out = '';
+  for (const b of bytes) {
+    out += b.toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
+function generateId() {
+  if (typeof globalThis.crypto.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 function safeEqual(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string') return false;
-  const bufA = Buffer.from(a);
-  const bufB = Buffer.from(b);
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
 }
 
 export function sanitizeText(raw, maxLength) {
@@ -64,27 +82,19 @@ export function sanitizeText(raw, maxLength) {
     .slice(0, maxLength);
 }
 
-// [2027-01-01] Valida el tag recibido y usa 'classic' por defecto si no es válido
-function normalizeCustomTag(rawTag) {
-  return typeof rawTag === 'string' && ALLOWED_QUESTION_TAGS.includes(rawTag)
-    ? rawTag
-    : 'classic';
-}
-
-// [2027-01-01] Convierte una pregunta personalizada ({ text, tag } o string legado) en el formato del mazo
-function formatCustomQuestion(item) {
-  if (item && typeof item === 'object' && typeof item.text === 'string') {
-    const base = normalizeQuestion(item.text);
-    return {
-      text: base.text,
-      tag: normalizeCustomTag(item.tag ?? base.tag),
-    };
+export function generateRoomCode() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(4);
+  globalThis.crypto.getRandomValues(bytes);
+  let code = '';
+  for (const b of bytes) {
+    code += alphabet[b % alphabet.length];
   }
-  return normalizeQuestion(item);
+  return code;
 }
 
 /**
- * Pure Node.js game state machine with round limits and final awards ladder.
+ * Pure browser-native game state machine with round limits and final awards ladder.
  */
 export class GameEngine {
   /**
@@ -98,13 +108,10 @@ export class GameEngine {
     /** @type {'en' | 'es'} */
     this.language = 'es';
     this.showVoters = true;
+    /** 0 = endless, otherwise number of rounds before Final Ladder Board */
     this.maxRounds = DEFAULT_MAX_ROUNDS;
-    // [2027-01-01] Guarda objetos { text, tag } para conservar el tag elegido por el host
-    /** @type {Array<{ text: string, tag: 'angel' | 'funny' | 'chaos' | 'classic' }>} */
+    /** @type {string[]} */
     this.customQuestions = [];
-    // [2027-01-01] Cola separada con las preguntas personalizadas reservadas para el tramo final de la partida
-    /** @type {Array<{ text: string, tag: 'angel' | 'funny' | 'chaos' | 'classic' }>} */
-    this.queuedCustomQuestions = [];
     /** @type {Array<{ text: string, tag: 'angel' | 'funny' | 'chaos' | 'classic' }>} */
     this.deck = [];
     this.deckCursor = 0;
@@ -119,7 +126,9 @@ export class GameEngine {
     this.hostId = null;
     this.players = new Map();
     this.votes = new Map();
+    /** @type {Map<string, number>} voterId -> first-vote elapsed ms */
     this.voteTimes = new Map();
+    /** @type {Array<{ round: number, question: string, tag: string, winners: string[], votes: Array<[string, string]>, voteTimes: Array<[string, number]> }>} */
     this.completedRounds = [];
     this.history = [];
     this.colorIndex = 0;
@@ -142,8 +151,8 @@ export class GameEngine {
       }
     }
 
-    const id = crypto.randomUUID();
-    const token = crypto.randomBytes(24).toString('base64url');
+    const id = generateId();
+    const token = generateToken();
     const color = AVATAR_COLORS[this.colorIndex % AVATAR_COLORS.length];
     this.colorIndex += 1;
 
@@ -228,36 +237,10 @@ export class GameEngine {
         throw new GameError('Rounds must be between 0 (endless) and 50.');
       }
       this.maxRounds = value;
-      // [2027-01-01] Si cambia el número de rondas durante una partida activa, recalculamos cuántos huecos finales quedan
-      if (this.phase === 'voting' || this.phase === 'results') {
-        this.syncQueuedCustomQuestions();
-      }
     }
   }
 
-  // [2027-01-01] Recalcula qué preguntas personalizadas siguen pendientes de salir al final según maxRounds y rondas ya jugadas
-  syncQueuedCustomQuestions() {
-    if (this.customQuestions.length === 0) {
-      this.queuedCustomQuestions = [];
-      return;
-    }
-    const maxAllowed = this.maxRounds > 0
-      ? Math.min(this.customQuestions.length, this.maxRounds)
-      : this.customQuestions.length;
-
-    const customTexts = new Set(this.customQuestions.map((q) => q.text));
-    const alreadyPlayedCount = this.completedRounds.filter((r) =>
-      customTexts.has(r.question),
-    ).length;
-
-    const remainingSlots = Math.max(0, maxAllowed - alreadyPlayedCount);
-    this.queuedCustomQuestions = this.customQuestions
-      .slice(-remainingSlots)
-      .map((q) => formatCustomQuestion(q));
-  }
-
-  // [2027-01-01] Añadido parámetro opcional rawTag ('angel' | 'funny' | 'chaos' | 'classic')
-  addCustomQuestion(token, rawQuestion, rawTag = 'classic') {
+  addCustomQuestion(token, rawQuestion) {
     this.requireHost(token);
     if (this.customQuestions.length >= MAX_CUSTOM_QUESTIONS) {
       throw new GameError(`Maximum of ${MAX_CUSTOM_QUESTIONS} custom questions reached.`);
@@ -266,12 +249,9 @@ export class GameEngine {
     if (question.length < 5) {
       throw new GameError('Question must be at least 5 characters long.');
     }
-    const tag = normalizeCustomTag(rawTag);
-    this.customQuestions.push({ text: question, tag });
-
-    // [2027-01-01] No se inserta en `this.deck`; si hay partida en curso, se sincroniza la cola final
-    if (this.phase === 'voting' || this.phase === 'results') {
-      this.syncQueuedCustomQuestions();
+    this.customQuestions.push(question);
+    if (this.deck.length > 0) {
+      this.deck.splice(this.deckCursor, 0, normalizeQuestion(question));
     }
   }
 
@@ -281,15 +261,8 @@ export class GameEngine {
       throw new GameError('Invalid question index.');
     }
     const [removed] = this.customQuestions.splice(index, 1);
-
-    // [2027-01-01] Eliminamos también la pregunta borrada de la cola final pendiente si estaba ahí
-    const queuedIdx = this.queuedCustomQuestions.findIndex((item) => item.text === removed.text);
-    if (queuedIdx !== -1) {
-      this.queuedCustomQuestions.splice(queuedIdx, 1);
-    }
-
     const deckIdx = this.deck.findIndex(
-      (item, i) => i >= this.deckCursor && item.text === removed.text,
+      (item, i) => i >= this.deckCursor && item.text === removed,
     );
     if (deckIdx !== -1) {
       this.deck.splice(deckIdx, 1);
@@ -329,35 +302,9 @@ export class GameEngine {
     }
   }
 
-  // [2027-01-01] Prepara la cola de preguntas personalizadas al arrancar partida, limitándola a maxRounds si hace falta
-  prepareCustomQueueForGame() {
-    if (this.customQuestions.length === 0) {
-      this.queuedCustomQuestions = [];
-      return;
-    }
-    const limit = this.maxRounds > 0
-      ? Math.min(this.customQuestions.length, this.maxRounds)
-      : this.customQuestions.length;
-
-    this.queuedCustomQuestions = this.customQuestions
-      .slice(-limit)
-      .map((q) => formatCustomQuestion(q));
-  }
-
-  // [2027-01-01] Si estamos en el tramo final reservado a las personalizadas, las saca de la cola;
-  // en las rondas anteriores, draftea preguntas normales desde un mazo sin personalizadas
-  drawQuestion(upcomingRoundNumber) {
-    const remainingCustom = this.queuedCustomQuestions.length;
-
-    if (remainingCustom > 0 && this.maxRounds > 0) {
-      const customStartRound = this.maxRounds - remainingCustom + 1;
-      if (upcomingRoundNumber >= customStartRound) {
-        return this.queuedCustomQuestions.shift();
-      }
-    }
-
+  drawQuestion() {
     if (this.deck.length === 0 || this.deckCursor >= this.deck.length) {
-      this.deck = buildDeck(this.language, [], this.rng);
+      this.deck = buildDeck(this.language, this.customQuestions, this.rng);
       this.deckCursor = 0;
     }
     const question = this.deck[this.deckCursor];
@@ -365,33 +312,31 @@ export class GameEngine {
     return question;
   }
 
-  // [2027-01-01] También permite pasar opcionalmente optionalCustomTag si se usa el override directo
-  startNextRound(token, optionalCustomQuestion, optionalCustomTag = 'classic') {
+  startNextRound(token, optionalCustomQuestion) {
     this.requireHost(token);
     if (this.players.size < 2) {
       throw new GameError('At least 2 players are needed to start the game.');
     }
 
+    // Starting fresh from lobby or final screen resets match stats.
     if (this.phase === 'lobby' || this.phase === 'final') {
       this.roundNumber = 0;
       this.completedRounds = [];
       this.history = [];
-      this.prepareCustomQueueForGame();
     }
 
-    const nextRound = this.roundNumber + 1;
     const override = sanitizeText(optionalCustomQuestion, MAX_QUESTION_LENGTH);
     if (override) {
       this.currentQuestion = override;
-      this.currentQuestionTag = normalizeCustomTag(optionalCustomTag);
+      this.currentQuestionTag = 'classic';
     } else {
-      const drawn = this.drawQuestion(nextRound);
+      const drawn = this.drawQuestion();
       this.currentQuestion = drawn.text;
       this.currentQuestionTag = drawn.tag;
     }
 
     this.phase = 'voting';
-    this.roundNumber = nextRound;
+    this.roundNumber += 1;
     this.roundStartedAt = this.now();
     this.votes.clear();
     this.voteTimes.clear();
@@ -406,6 +351,7 @@ export class GameEngine {
       throw new GameError('Selected player is not in the game.', 400);
     }
     this.votes.set(voter.id, targetId);
+    // Keep the first decision time so changing votes does not distort speed stats.
     if (!this.voteTimes.has(voter.id) && this.roundStartedAt !== null) {
       this.voteTimes.set(voter.id, Math.max(0, this.now() - this.roundStartedAt));
     }
@@ -465,8 +411,6 @@ export class GameEngine {
     this.roundNumber = 0;
     this.completedRounds = [];
     this.history = [];
-    // [2027-01-01] Limpiamos la cola temporal al volver al lobby
-    this.queuedCustomQuestions = [];
   }
 
   resetGameState() {
@@ -480,8 +424,6 @@ export class GameEngine {
     this.completedRounds = [];
     this.deck = [];
     this.deckCursor = 0;
-    // [2027-01-01] Limpiamos la cola temporal al reiniciar el estado completo
-    this.queuedCustomQuestions = [];
     this.history = [];
     this.hostId = null;
   }
@@ -529,6 +471,9 @@ export class GameEngine {
     };
   }
 
+  /**
+   * Computes final match leaderboard and authentic category-based family awards.
+   */
   computeFinalSummary() {
     const statsMap = new Map();
     for (const p of this.players.values()) {
@@ -671,8 +616,6 @@ export class GameEngine {
       this.maxRounds > 0 && this.roundNumber >= this.maxRounds;
 
     return {
-      // [2027-01-01] Expone 'v2' en el snapshot para confirmar que la web carga esta versión
-      engineVersion: ENGINE_VERSION,
       phase: this.phase,
       language: this.language,
       showVoters: this.showVoters,
@@ -688,11 +631,8 @@ export class GameEngine {
       votesCount: this.votes.size,
       autoRevealing: Boolean(extra.autoRevealing),
       availableEmojis: AVATAR_EMOJIS,
-      // [2027-01-01] Expone los tags permitidos por si el frontend quiere pintar un selector
-      availableQuestionTags: ALLOWED_QUESTION_TAGS,
       deckSize: (QUESTION_PACKS[this.language]?.length ?? 0) + this.customQuestions.length,
-      // [2027-01-01] Devuelve objetos { text, tag } con una copia defensiva
-      customQuestions: this.customQuestions.map((q) => ({ ...q })),
+      customQuestions: [...this.customQuestions],
       players,
       myId: viewerId,
       myVote: viewerVote,
